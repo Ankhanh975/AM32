@@ -40,6 +40,7 @@ static dshot_telem_scheduler_t telem_scheduler = {0};
 #define TEMP_EDT_RATE_DIVISOR    200
 #define VOLTAGE_EDT_RATE_DIVISOR 200
 #define CURRENT_EDT_RATE_DIVISOR 40
+#define CURRENT_EDT_MAX_RAW      248
 
 
 char send_EDT_init;
@@ -254,7 +255,15 @@ void make_dshot_package(uint16_t com_time)
             telem_scheduler.temp_count++;
 
             if (telem_scheduler.current_count >= CURRENT_EDT_RATE_DIVISOR) {
-                extended_frame_to_send = 0b0110 << 8 | (uint8_t)(actual_current / 100);
+                uint16_t current_telemetry;
+                if (actual_current <= 0) {
+                    current_telemetry = 0;
+                } else if (actual_current >= 3100) {
+                    current_telemetry = CURRENT_EDT_MAX_RAW;
+                } else {
+                    current_telemetry = (uint16_t)(((uint32_t)actual_current * 2) / 25);
+                }
+                extended_frame_to_send = 0b0110 << 8 | current_telemetry;
                 telem_scheduler.current_count = 0;
             }
             else if (telem_scheduler.voltage_count >= VOLTAGE_EDT_RATE_DIVISOR) {
