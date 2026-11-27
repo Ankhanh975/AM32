@@ -578,8 +578,12 @@ volatile uint16_t waitTime = 0;
 volatile uint8_t demag_watch = 0; // set when the pending COM_TIMER interrupt is the watchdog
 volatile uint8_t demag_state = DEMAG_NONE;
 uint8_t demag_cut_shift = 16; // power cut is duty >> shift, set from eepromBuffer.demag_comp
+volatile uint8_t bemf_commutation_detected = 0;
+volatile uint8_t soft_commutation_cut_pending = 0;
 uint16_t signaltimeout = 0;
 uint8_t ubAnalogWatchdogStatus = RESET;
+
+#define SOFT_COMMUTATION_THROTTLE_LIMIT 847 // 40% of the 47..2047 input range
 
 #if defined(NEED_INPUT_READY) || defined(NXP)
 volatile char input_ready = 0;
@@ -893,6 +897,11 @@ void getBemfState()
 
 void commutate()
 {
+    if (bemf_commutation_detected) {
+        soft_commutation_cut_pending = running;
+        bemf_commutation_detected = 0;
+    }
+
     if (forward == 1) {
         step++;
         if (step > 6) {
@@ -1129,6 +1138,7 @@ void interruptRoutine()
         }
     __disable_irq();
     maskPhaseInterrupts();
+    bemf_commutation_detected = 1;
     lastzctime = thiszctime;
     thiszctime = INTERVAL_TIMER_COUNT;
     SET_INTERVAL_TIMER_COUNT(0);
@@ -1726,11 +1736,17 @@ void tenKhzRoutine()
         }
         last_duty_cycle = duty_cycle;
         SET_AUTO_RELOAD_PWM(tim1_arr);
+        uint16_t pwm_duty_cycle = adjusted_duty_cycle;
         if (demag_state == DEMAG_RECOVERY_STEP) { // hold reduced power for the step after demag recovery
-            SET_DUTY_CYCLE_ALL(adjusted_duty_cycle - (adjusted_duty_cycle >> demag_cut_shift));
-        } else {
-            SET_DUTY_CYCLE_ALL(adjusted_duty_cycle);
+            pwm_duty_cycle -= pwm_duty_cycle >> demag_cut_shift;
         }
+        if (soft_commutation_cut_pending) {
+            if (input < SOFT_COMMUTATION_THROTTLE_LIMIT) {
+                pwm_duty_cycle = ((uint32_t)pwm_duty_cycle * 4) / 5;
+            }
+            soft_commutation_cut_pending = 0;
+        }
+        SET_DUTY_CYCLE_ALL(pwm_duty_cycle);
     }
 #endif // ndef brushed_mode
 #if defined(FIXED_DUTY_MODE) || defined(FIXED_SPEED_MODE)
@@ -1810,6 +1826,7 @@ void zcfoundroutine()
 	COM_TIMER->MR[0] = waitTime;
 #endif
 
+    bemf_commutation_detected = 1;
     commutate();
     bemfcounter = 0;
     bad_count = 0;
